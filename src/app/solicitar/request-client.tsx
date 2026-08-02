@@ -42,10 +42,19 @@ export type PublicFareSettings = {
 
   minimum_fare: number;
   price_per_km: number;
-  price_per_person: number;
 
   max_passengers: number;
   rounding_increment: number;
+
+  group_factor_1: number;
+  group_factor_2: number;
+  group_factor_3: number;
+  group_factor_4: number;
+
+  night_start_hour: number;
+  night_end_hour: number;
+  night_minimum_surcharge: number;
+  night_surcharge_percentage: number;
 };
 
 type RouteInformation = {
@@ -168,26 +177,100 @@ function getTrackingPresentation(status: RequestStatus) {
       };
   }
 }
-function calculateMinimumPrice(
+type FareCalculation = {
+  minimumPrice: number;
+  individualBase: number;
+  groupFactor: number;
+  dayTotal: number;
+  nightSurcharge: number;
+  isNight: boolean;
+};
+
+function getBoliviaHour() {
+  const hourText = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/La_Paz",
+    hour: "2-digit",
+    hourCycle: "h23",
+  }).format(new Date());
+
+  return Number(hourText);
+}
+
+function isNightFare(settings: PublicFareSettings) {
+  const currentHour = getBoliviaHour();
+
+  const start = Number(settings.night_start_hour);
+
+  const end = Number(settings.night_end_hour);
+
+  if (start > end) {
+    return currentHour >= start || currentHour < end;
+  }
+
+  return currentHour >= start && currentHour < end;
+}
+
+function getGroupFactor(passengerCount: number, settings: PublicFareSettings) {
+  switch (passengerCount) {
+    case 1:
+      return Number(settings.group_factor_1);
+
+    case 2:
+      return Number(settings.group_factor_2);
+
+    case 3:
+      return Number(settings.group_factor_3);
+
+    case 4:
+    default:
+      return Number(settings.group_factor_4);
+  }
+}
+
+function calculateFare(
   distanceMeters: number,
   passengerCount: number,
   settings: PublicFareSettings,
-) {
+): FareCalculation {
   const distanceKilometers = distanceMeters / 1000;
 
-  const passengerCharge = passengerCount * Number(settings.price_per_person);
+  const individualBase = Math.max(
+    Number(settings.minimum_fare),
+    distanceKilometers * Number(settings.price_per_km),
+  );
 
-  const distanceCharge = distanceKilometers * Number(settings.price_per_km);
+  const groupFactor = getGroupFactor(passengerCount, settings);
 
-  const rawPrice = passengerCharge + distanceCharge;
+  const dayTotal = individualBase * passengerCount * groupFactor;
 
-  const basePrice = Math.max(Number(settings.minimum_fare), rawPrice);
+  const isNight = isNightFare(settings);
+
+  const nightSurcharge = isNight
+    ? Math.max(
+        Number(settings.night_minimum_surcharge),
+
+        individualBase * Number(settings.night_surcharge_percentage),
+      )
+    : 0;
+
+  const total = dayTotal + nightSurcharge;
 
   const increment = Number(settings.rounding_increment);
 
-  const roundedPrice = Math.ceil(basePrice / increment) * increment;
+  const minimumPrice = Math.ceil(total / increment) * increment;
 
-  return Number(roundedPrice.toFixed(2));
+  return {
+    minimumPrice: Number(minimumPrice.toFixed(2)),
+
+    individualBase: Number(individualBase.toFixed(2)),
+
+    groupFactor,
+    dayTotal: Number(dayTotal.toFixed(2)),
+
+    nightSurcharge: Number(nightSurcharge.toFixed(2)),
+
+    isNight,
+  };
 }
 
 function formatPrice(value: number) {
@@ -250,17 +333,19 @@ export default function RequestClient({
           longitude: taxiStatus.longitude,
         }
       : null;
-  const calculatedMinimumPrice = useMemo(() => {
+  const fareCalculation = useMemo(() => {
     if (!routeInformation) {
       return null;
     }
 
-    return calculateMinimumPrice(
+    return calculateFare(
       routeInformation.distanceMeters,
       passengerCount,
       fareSettings,
     );
   }, [fareSettings, passengerCount, routeInformation]);
+
+  const calculatedMinimumPrice = fareCalculation?.minimumPrice ?? null;
 
   /*
    * Recuperar el seguimiento después
@@ -507,11 +592,13 @@ export default function RequestClient({
 
         setRouteInformation(routeData);
 
-        const minimumPrice = calculateMinimumPrice(
+        const calculation = calculateFare(
           routeData.distanceMeters,
           passengerCount,
           fareSettings,
         );
+
+        const minimumPrice = calculation.minimumPrice;
 
         setProposedPrice((currentPrice) => {
           const numericCurrentPrice = Number(currentPrice);
@@ -666,11 +753,13 @@ export default function RequestClient({
     setPassengerCount(safeCount);
 
     if (routeInformation) {
-      const nextMinimum = calculateMinimumPrice(
+      const nextCalculation = calculateFare(
         routeInformation.distanceMeters,
         safeCount,
         fareSettings,
       );
+
+      const nextMinimum = nextCalculation.minimumPrice;
 
       const currentPrice = Number(proposedPrice);
 
@@ -1009,60 +1098,89 @@ export default function RequestClient({
         )}
 
         {routeInformation && !routeLoading && (
-          <div className="mt-4 grid grid-cols-2 gap-3">
-            <div className="rounded-2xl bg-slate-950 p-4 text-center">
-              <p className="text-sm text-slate-500">Distancia</p>
+          <>
+            <div className="mt-4 grid grid-cols-2 gap-3">
+              <div className="rounded-2xl bg-slate-950 p-4 text-center">
+                <p className="text-sm text-slate-500">Distancia</p>
 
-              <p className="mt-1 text-xl font-bold">
-                {formatDistance(routeInformation.distanceMeters)}
-              </p>
+                <p className="mt-1 text-xl font-bold">
+                  {formatDistance(routeInformation.distanceMeters)}
+                </p>
+              </div>
+
+              <div className="rounded-2xl bg-slate-950 p-4 text-center">
+                <p className="text-sm text-slate-500">Duración</p>
+
+                <p className="mt-1 text-xl font-bold">
+                  {formatDuration(routeInformation.durationSeconds)}
+                </p>
+              </div>
             </div>
 
-            <div className="rounded-2xl bg-slate-950 p-4 text-center">
-              <p className="text-sm text-slate-500">Duración</p>
-
-              <p className="mt-1 text-xl font-bold">
-                {formatDuration(routeInformation.durationSeconds)}
-              </p>
-            </div>
-            {routeInformation && calculatedMinimumPrice !== null && (
+            {fareCalculation && calculatedMinimumPrice !== null && (
               <div className="mt-4 rounded-2xl border border-yellow-500/30 bg-yellow-500/10 p-4">
                 <h3 className="font-bold text-yellow-300">
                   Precio mínimo calculado
                 </h3>
 
-                <div className="mt-4 space-y-2 text-sm">
+                <div className="mt-4 space-y-3 text-sm">
                   <div className="flex justify-between gap-4 text-slate-300">
-                    <span>
-                      {passengerCount}{" "}
-                      {passengerCount === 1 ? "persona" : "personas"}
-                      {" × "}
-                      Bs {formatPrice(Number(fareSettings.price_per_person))}
-                    </span>
+                    <span>Distancia recorrida</span>
 
                     <span className="font-semibold">
-                      Bs{" "}
-                      {formatPrice(
-                        passengerCount * Number(fareSettings.price_per_person),
-                      )}
+                      {(routeInformation.distanceMeters / 1000).toFixed(1)} km
                     </span>
                   </div>
 
                   <div className="flex justify-between gap-4 text-slate-300">
-                    <span>
-                      {(routeInformation.distanceMeters / 1000).toFixed(1)}
-                      {" km × "}
+                    <span>Tarifa por kilómetro</span>
+
+                    <span className="font-semibold">
                       Bs {formatPrice(Number(fareSettings.price_per_km))}
                     </span>
+                  </div>
+
+                  <div className="flex justify-between gap-4 text-slate-300">
+                    <span>Tarifa individual base</span>
 
                     <span className="font-semibold">
-                      Bs{" "}
-                      {formatPrice(
-                        (routeInformation.distanceMeters / 1000) *
-                          Number(fareSettings.price_per_km),
-                      )}
+                      Bs {formatPrice(fareCalculation.individualBase)}
                     </span>
                   </div>
+
+                  <div className="flex justify-between gap-4 text-slate-300">
+                    <span>Cantidad de pasajeros</span>
+
+                    <span className="font-semibold">{passengerCount}</span>
+                  </div>
+
+                  <div className="flex justify-between gap-4 text-slate-300">
+                    <span>Factor grupal aplicado</span>
+
+                    <span className="font-semibold">
+                      {(fareCalculation.groupFactor * 100).toFixed(0)}%
+                    </span>
+                  </div>
+
+                  <div className="flex justify-between gap-4 text-slate-300">
+                    <span>Total diurno</span>
+
+                    <span className="font-semibold">
+                      Bs {formatPrice(fareCalculation.dayTotal)}
+                    </span>
+                  </div>
+
+                  {fareCalculation.isNight && (
+                    <div className="flex justify-between gap-4 border-t border-yellow-500/20 pt-3">
+                      <span className="text-yellow-200">
+                        🌙 Recargo nocturno
+                      </span>
+
+                      <span className="font-semibold text-yellow-300">
+                        Bs {formatPrice(fareCalculation.nightSurcharge)}
+                      </span>
+                    </div>
+                  )}
 
                   <div className="border-t border-yellow-500/20 pt-3">
                     <div className="flex items-center justify-between gap-4">
@@ -1078,7 +1196,7 @@ export default function RequestClient({
                 </div>
               </div>
             )}
-          </div>
+          </>
         )}
       </section>
 

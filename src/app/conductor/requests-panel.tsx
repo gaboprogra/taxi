@@ -32,7 +32,10 @@ calculated_minimum_price,
   created_at,
   updated_at,
   responded_at,
-  completed_at
+  completed_at,
+  is_night_fare,
+night_surcharge,
+pricing_group_factor
 `;
 
 function sortRequests(requests: TaxiRequest[]) {

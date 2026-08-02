@@ -62,4 +62,7 @@ export type TaxiRequest = {
   updated_at: string;
   responded_at: string | null;
   completed_at: string | null;
+  is_night_fare: boolean;
+  night_surcharge: number | string;
+  pricing_group_factor: number | string;
 };

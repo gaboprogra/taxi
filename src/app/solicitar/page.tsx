@@ -74,9 +74,16 @@ export default async function SolicitarPage() {
     driver_id,
     minimum_fare,
     price_per_km,
-    price_per_person,
     max_passengers,
-    rounding_increment
+    rounding_increment,
+    group_factor_1,
+    group_factor_2,
+    group_factor_3,
+    group_factor_4,
+    night_start_hour,
+    night_end_hour,
+    night_minimum_surcharge,
+    night_surcharge_percentage
   `,
     )
     .eq("driver_id", driverId)
