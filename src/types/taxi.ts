@@ -38,6 +38,7 @@ export type TaxiRequest = {
 
   passenger_name: string;
   passenger_phone: string;
+  passenger_count: number;
 
   pickup_latitude: number;
   pickup_longitude: number;
@@ -45,6 +46,7 @@ export type TaxiRequest = {
   destination_latitude: number;
   destination_longitude: number;
 
+  calculated_minimum_price: number | string;
   proposed_price: number | string;
 
   route_distance_meters: number | null;

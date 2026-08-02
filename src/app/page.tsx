@@ -39,7 +39,7 @@ export default async function HomePage() {
               Servicio particular
             </p>
 
-            <h1 className="text-4xl font-bold">Taxi Gabriel</h1>
+            <h1 className="text-4xl font-bold">Taxi-Gabfoc</h1>
 
             <p className="mt-3 text-slate-400">
               Solicita un viaje de forma rápida, segura y directa.

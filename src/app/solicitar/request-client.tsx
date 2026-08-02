@@ -2,7 +2,7 @@
 
 import dynamic from "next/dynamic";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useMemo } from "react";
 
 import type { FormEvent } from "react";
 
@@ -37,6 +37,16 @@ export type PublicTaxiStatus = {
   location_updated_at: string | null;
   updated_at?: string;
 };
+export type PublicFareSettings = {
+  driver_id: string;
+
+  minimum_fare: number;
+  price_per_km: number;
+  price_per_person: number;
+
+  max_passengers: number;
+  rounding_increment: number;
+};
 
 type RouteInformation = {
   distanceMeters: number;
@@ -69,6 +79,7 @@ type RequestStatusResult = {
 type RequestClientProps = {
   driverId: string;
   initialStatus: PublicTaxiStatus;
+  fareSettings: PublicFareSettings;
 };
 
 const REQUEST_STORAGE_KEY = "taxi-gabriel-active-request";
@@ -157,10 +168,36 @@ function getTrackingPresentation(status: RequestStatus) {
       };
   }
 }
+function calculateMinimumPrice(
+  distanceMeters: number,
+  passengerCount: number,
+  settings: PublicFareSettings,
+) {
+  const distanceKilometers = distanceMeters / 1000;
+
+  const passengerCharge = passengerCount * Number(settings.price_per_person);
+
+  const distanceCharge = distanceKilometers * Number(settings.price_per_km);
+
+  const rawPrice = passengerCharge + distanceCharge;
+
+  const basePrice = Math.max(Number(settings.minimum_fare), rawPrice);
+
+  const increment = Number(settings.rounding_increment);
+
+  const roundedPrice = Math.ceil(basePrice / increment) * increment;
+
+  return Number(roundedPrice.toFixed(2));
+}
+
+function formatPrice(value: number) {
+  return value.toFixed(2);
+}
 
 export default function RequestClient({
   driverId,
   initialStatus,
+  fareSettings,
 }: RequestClientProps) {
   const [supabase] = useState(() => createClient());
 
@@ -199,6 +236,7 @@ export default function RequestClient({
   );
 
   const [trackingLoaded, setTrackingLoaded] = useState(false);
+  const [passengerCount, setPassengerCount] = useState(1);
 
   const requestLocked = activeRequest !== null;
 
@@ -212,6 +250,17 @@ export default function RequestClient({
           longitude: taxiStatus.longitude,
         }
       : null;
+  const calculatedMinimumPrice = useMemo(() => {
+    if (!routeInformation) {
+      return null;
+    }
+
+    return calculateMinimumPrice(
+      routeInformation.distanceMeters,
+      passengerCount,
+      fareSettings,
+    );
+  }, [fareSettings, passengerCount, routeInformation]);
 
   /*
    * Recuperar el seguimiento después
@@ -454,7 +503,28 @@ export default function RequestClient({
           throw new Error(data.error ?? "No se pudo calcular la ruta.");
         }
 
-        setRouteInformation(data as RouteInformation);
+        const routeData = data as RouteInformation;
+
+        setRouteInformation(routeData);
+
+        const minimumPrice = calculateMinimumPrice(
+          routeData.distanceMeters,
+          passengerCount,
+          fareSettings,
+        );
+
+        setProposedPrice((currentPrice) => {
+          const numericCurrentPrice = Number(currentPrice);
+
+          if (
+            !Number.isFinite(numericCurrentPrice) ||
+            numericCurrentPrice < minimumPrice
+          ) {
+            return minimumPrice.toFixed(2);
+          }
+
+          return currentPrice;
+        });
       } catch (error) {
         if (error instanceof DOMException && error.name === "AbortError") {
           return;
@@ -478,7 +548,7 @@ export default function RequestClient({
       window.clearTimeout(timeoutId);
       abortController.abort();
     };
-  }, [destinationPosition, pickupPosition]);
+  }, [destinationPosition, fareSettings, passengerCount, pickupPosition]);
 
   function handleMapClick(point: MapPoint) {
     if (requestLocked) {
@@ -585,6 +655,29 @@ export default function RequestClient({
     setPassengerPhone("");
     setProposedPrice("");
     setPassengerNote("");
+    setPassengerCount(1);
+  }
+  function changePassengerCount(nextCount: number) {
+    const safeCount = Math.min(
+      fareSettings.max_passengers,
+      Math.max(1, nextCount),
+    );
+
+    setPassengerCount(safeCount);
+
+    if (routeInformation) {
+      const nextMinimum = calculateMinimumPrice(
+        routeInformation.distanceMeters,
+        safeCount,
+        fareSettings,
+      );
+
+      const currentPrice = Number(proposedPrice);
+
+      if (!Number.isFinite(currentPrice) || currentPrice < nextMinimum) {
+        setProposedPrice(nextMinimum.toFixed(2));
+      }
+    }
   }
 
   async function submitRequest(event: FormEvent<HTMLFormElement>) {
@@ -593,6 +686,16 @@ export default function RequestClient({
     setErrorMessage(null);
     setSuccessMessage(null);
     setTrackingError(null);
+    if (passengerName.trim().length < 2 || passengerPhone.trim().length < 7) {
+      setErrorMessage("Revisa tu nombre y número de teléfono.");
+
+      return;
+    }
+    if (!routeInformation || calculatedMinimumPrice === null) {
+      setErrorMessage("Espera a que se calcule la ruta y el precio mínimo.");
+
+      return;
+    }
 
     if (activeRequest) {
       setErrorMessage("Ya tienes una solicitud en seguimiento.");
@@ -623,9 +726,10 @@ export default function RequestClient({
 
       return;
     }
-
-    if (passengerName.trim().length < 2 || passengerPhone.trim().length < 7) {
-      setErrorMessage("Revisa tu nombre y número de teléfono.");
+    if (numericPrice < calculatedMinimumPrice) {
+      setErrorMessage(
+        `El precio mínimo para este viaje es Bs ${calculatedMinimumPrice.toFixed(2)}.`,
+      );
 
       return;
     }
@@ -640,36 +744,36 @@ export default function RequestClient({
 
     setSubmitting(true);
 
-    const { error } = await supabase.from("taxi_requests").insert({
-      id: requestId,
+    const { error } = await supabase.rpc("create_taxi_request", {
+      p_request_id: requestId,
 
-      passenger_tracking_token: trackingToken,
+      p_tracking_token: trackingToken,
 
-      driver_id: driverId,
+      p_driver_id: driverId,
 
-      passenger_name: passengerName.trim(),
+      p_passenger_name: passengerName.trim(),
 
-      passenger_phone: passengerPhone.trim(),
+      p_passenger_phone: passengerPhone.trim(),
 
-      pickup_latitude: pickupPosition.latitude,
+      p_passenger_count: passengerCount,
 
-      pickup_longitude: pickupPosition.longitude,
+      p_pickup_latitude: pickupPosition.latitude,
 
-      destination_latitude: destinationPosition.latitude,
+      p_pickup_longitude: pickupPosition.longitude,
 
-      destination_longitude: destinationPosition.longitude,
+      p_destination_latitude: destinationPosition.latitude,
 
-      proposed_price: numericPrice,
+      p_destination_longitude: destinationPosition.longitude,
 
-      route_distance_meters: routeInformation?.distanceMeters ?? null,
+      p_proposed_price: numericPrice,
 
-      route_duration_seconds: routeInformation?.durationSeconds ?? null,
+      p_route_distance_meters: routeInformation.distanceMeters,
 
-      route_geometry: routeInformation?.coordinates ?? [],
+      p_route_duration_seconds: routeInformation.durationSeconds,
 
-      passenger_note: passengerNote.trim() || null,
+      p_route_geometry: routeInformation.coordinates,
 
-      status: "pending",
+      p_passenger_note: passengerNote.trim() || null,
     });
 
     setSubmitting(false);
@@ -921,6 +1025,59 @@ export default function RequestClient({
                 {formatDuration(routeInformation.durationSeconds)}
               </p>
             </div>
+            {routeInformation && calculatedMinimumPrice !== null && (
+              <div className="mt-4 rounded-2xl border border-yellow-500/30 bg-yellow-500/10 p-4">
+                <h3 className="font-bold text-yellow-300">
+                  Precio mínimo calculado
+                </h3>
+
+                <div className="mt-4 space-y-2 text-sm">
+                  <div className="flex justify-between gap-4 text-slate-300">
+                    <span>
+                      {passengerCount}{" "}
+                      {passengerCount === 1 ? "persona" : "personas"}
+                      {" × "}
+                      Bs {formatPrice(Number(fareSettings.price_per_person))}
+                    </span>
+
+                    <span className="font-semibold">
+                      Bs{" "}
+                      {formatPrice(
+                        passengerCount * Number(fareSettings.price_per_person),
+                      )}
+                    </span>
+                  </div>
+
+                  <div className="flex justify-between gap-4 text-slate-300">
+                    <span>
+                      {(routeInformation.distanceMeters / 1000).toFixed(1)}
+                      {" km × "}
+                      Bs {formatPrice(Number(fareSettings.price_per_km))}
+                    </span>
+
+                    <span className="font-semibold">
+                      Bs{" "}
+                      {formatPrice(
+                        (routeInformation.distanceMeters / 1000) *
+                          Number(fareSettings.price_per_km),
+                      )}
+                    </span>
+                  </div>
+
+                  <div className="border-t border-yellow-500/20 pt-3">
+                    <div className="flex items-center justify-between gap-4">
+                      <span className="font-semibold text-yellow-200">
+                        Mínimo permitido
+                      </span>
+
+                      <span className="text-2xl font-bold text-yellow-300">
+                        Bs {formatPrice(calculatedMinimumPrice)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </section>
@@ -976,6 +1133,47 @@ export default function RequestClient({
               className="w-full rounded-2xl border border-slate-700 bg-slate-950 px-4 py-3 text-white outline-none focus:border-yellow-400 disabled:cursor-not-allowed disabled:opacity-50"
             />
           </div>
+          <div>
+            <label className="mb-2 block text-sm font-semibold text-slate-300">
+              Cantidad de pasajeros
+            </label>
+
+            <div className="flex items-center justify-between rounded-2xl border border-slate-700 bg-slate-950 p-3">
+              <button
+                type="button"
+                disabled={requestLocked || passengerCount <= 1}
+                onClick={() => changePassengerCount(passengerCount - 1)}
+                className="flex h-12 w-12 items-center justify-center rounded-xl bg-slate-800 text-2xl font-bold transition hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-30"
+              >
+                −
+              </button>
+
+              <div className="text-center">
+                <p className="text-3xl font-bold text-white">
+                  {passengerCount}
+                </p>
+
+                <p className="text-xs text-slate-500">
+                  {passengerCount === 1 ? "persona" : "personas"}
+                </p>
+              </div>
+
+              <button
+                type="button"
+                disabled={
+                  requestLocked || passengerCount >= fareSettings.max_passengers
+                }
+                onClick={() => changePassengerCount(passengerCount + 1)}
+                className="flex h-12 w-12 items-center justify-center rounded-xl bg-slate-800 text-2xl font-bold transition hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-30"
+              >
+                +
+              </button>
+            </div>
+
+            <p className="mt-2 text-center text-xs text-slate-500">
+              Capacidad máxima: {fareSettings.max_passengers} pasajeros
+            </p>
+          </div>
 
           <div>
             <label
@@ -996,13 +1194,19 @@ export default function RequestClient({
                 disabled={requestLocked}
                 onChange={(event) => setProposedPrice(event.target.value)}
                 type="number"
-                min="1"
+                min={calculatedMinimumPrice ?? fareSettings.minimum_fare}
                 step="0.50"
                 required
                 placeholder="15"
                 className="w-full rounded-2xl border border-slate-700 bg-slate-950 py-3 pl-12 pr-4 text-white outline-none focus:border-yellow-400 disabled:cursor-not-allowed disabled:opacity-50"
               />
             </div>
+            {calculatedMinimumPrice !== null && (
+              <p className="mt-2 text-xs text-slate-500">
+                Puedes ofrecer más, pero no menos de Bs{" "}
+                {formatPrice(calculatedMinimumPrice)}.
+              </p>
+            )}
           </div>
 
           <div>
@@ -1053,7 +1257,9 @@ export default function RequestClient({
             !taxiStatus.is_available ||
             taxiStatus.is_occupied ||
             !pickupPosition ||
-            !destinationPosition
+            !destinationPosition ||
+            !routeInformation ||
+            calculatedMinimumPrice === null
           }
           className="mt-5 w-full rounded-2xl bg-yellow-400 px-5 py-4 text-lg font-bold text-slate-950 transition hover:bg-yellow-300 disabled:cursor-not-allowed disabled:opacity-40"
         >

@@ -67,6 +67,38 @@ export default async function SolicitarPage() {
       </main>
     );
   }
+  const { data: fareSettings, error: fareSettingsError } = await supabase
+    .from("fare_settings")
+    .select(
+      `
+    driver_id,
+    minimum_fare,
+    price_per_km,
+    price_per_person,
+    max_passengers,
+    rounding_increment
+  `,
+    )
+    .eq("driver_id", driverId)
+    .single();
+
+  if (fareSettingsError || !fareSettings) {
+    console.error("Fare settings error:", fareSettingsError);
+
+    return (
+      <main className="min-h-screen bg-slate-950 px-5 py-10 text-white">
+        <div className="mx-auto max-w-lg rounded-3xl border border-red-500/30 bg-red-500/10 p-6">
+          <h1 className="text-xl font-bold text-red-300">
+            No se pudieron cargar las tarifas
+          </h1>
+
+          <p className="mt-2 text-sm text-red-200/70">
+            Revisa la tabla fare_settings en Supabase.
+          </p>
+        </div>
+      </main>
+    );
+  }
 
   return (
     <main className="min-h-screen bg-slate-950 px-5 py-8 text-white">
@@ -82,7 +114,7 @@ export default async function SolicitarPage() {
           <div className="mt-5 flex items-center justify-between gap-4">
             <div>
               <p className="text-sm font-semibold uppercase tracking-[0.25em] text-yellow-400">
-                Taxi Gabriel
+                Taxi-Gabfoc
               </p>
 
               <h1 className="mt-1 text-3xl font-bold">
@@ -103,7 +135,11 @@ export default async function SolicitarPage() {
         {status.is_occupied ? (
           <OccupiedTaxi driverId={driverId} initialStatus={status} />
         ) : (
-          <RequestClient driverId={driverId} initialStatus={status} />
+          <RequestClient
+            driverId={driverId}
+            initialStatus={status}
+            fareSettings={fareSettings}
+          />
         )}
       </div>
     </main>

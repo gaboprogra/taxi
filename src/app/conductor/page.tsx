@@ -17,7 +17,6 @@ export default async function ConductorPage() {
     await supabase.auth.getClaims();
 
   const claims = claimsData?.claims;
-
   const userId = claimsError ? undefined : claims?.sub;
 
   if (!userId || userId !== process.env.DRIVER_USER_ID) {
@@ -28,49 +27,64 @@ export default async function ConductorPage() {
     typeof claims?.email === "string" ? claims.email : "Conductor autorizado";
 
   const [statusResult, requestsResult] = await Promise.all([
+    /*
+     * Estado general del taxi.
+     *
+     * Aquí NO deben estar passenger_count ni
+     * calculated_minimum_price, porque esas
+     * columnas pertenecen a taxi_requests.
+     */
     supabase
       .from("taxi_status")
       .select(
         `
-  driver_id,
-  is_available,
-  is_occupied,
-  is_sharing_location,
-  latitude,
-  longitude,
-  accuracy_meters,
-  active_destination_latitude,
-  active_destination_longitude,
-  location_updated_at,
-  updated_at
-`,
+        driver_id,
+        is_available,
+        is_occupied,
+        is_sharing_location,
+        latitude,
+        longitude,
+        accuracy_meters,
+        active_destination_latitude,
+        active_destination_longitude,
+        location_updated_at,
+        updated_at
+      `,
       )
       .eq("driver_id", userId)
       .single(),
 
+    /*
+     * Solicitudes de pasajeros.
+     *
+     * Aquí sí se consultan la cantidad de pasajeros
+     * y el precio mínimo calculado.
+     */
     supabase
       .from("taxi_requests")
       .select(
         `
-          id,
-          driver_id,
-          passenger_name,
-          passenger_phone,
-          pickup_latitude,
-          pickup_longitude,
-          destination_latitude,
-          destination_longitude,
-          proposed_price,
-          route_distance_meters,
-          route_duration_seconds,
-          route_geometry,
-          passenger_note,
-          status,
-          created_at,
-          updated_at,
-          responded_at,
-          completed_at
-        `,
+        id,
+        driver_id,
+        passenger_name,
+        passenger_phone,
+        passenger_count,
+        pickup_latitude,
+        pickup_longitude,
+        destination_latitude,
+        destination_longitude,
+        calculated_minimum_price,
+        proposed_price,
+        route_distance_meters,
+        route_duration_seconds,
+        route_geometry,
+        passenger_note,
+        status,
+        created_at,
+        updated_at,
+        responded_at,
+        completed_at
+      `,
       )
       .eq("driver_id", userId)
       .in("status", ["pending", "accepted"])
@@ -78,6 +92,24 @@ export default async function ConductorPage() {
         ascending: false,
       }),
   ]);
+
+  if (statusResult.error) {
+    console.error("Error loading taxi_status:", {
+      code: statusResult.error.code,
+      message: statusResult.error.message,
+      details: statusResult.error.details,
+      hint: statusResult.error.hint,
+    });
+  }
+
+  if (requestsResult.error) {
+    console.error("Error loading taxi_requests:", {
+      code: requestsResult.error.code,
+      message: requestsResult.error.message,
+      details: requestsResult.error.details,
+      hint: requestsResult.error.hint,
+    });
+  }
 
   const taxiStatus = statusResult.data as TaxiStatus | null;
 
@@ -89,7 +121,7 @@ export default async function ConductorPage() {
         <header className="mb-8 flex items-center justify-between gap-4">
           <div>
             <p className="text-sm font-semibold uppercase tracking-[0.25em] text-yellow-400">
-              Taxi Gabriel
+              Taxi-Gabfoc
             </p>
 
             <h1 className="mt-1 text-3xl font-bold">Panel del conductor</h1>
@@ -113,7 +145,7 @@ export default async function ConductorPage() {
             </h2>
 
             <p className="mt-2 text-sm text-red-200/70">
-              Revisa las políticas RLS de taxi_requests y vuelve a intentarlo.
+              {requestsResult.error.message}
             </p>
           </div>
         ) : (
@@ -127,8 +159,8 @@ export default async function ConductorPage() {
             </h2>
 
             <p className="mt-2 text-sm text-red-200/70">
-              Revisa taxi_status y confirma que el UID sea igual a
-              DRIVER_USER_ID.
+              {statusResult.error?.message ??
+                "Revisa taxi_status y confirma que el UID sea igual a DRIVER_USER_ID."}
             </p>
           </div>
         ) : (

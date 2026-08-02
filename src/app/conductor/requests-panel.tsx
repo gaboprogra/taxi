@@ -17,6 +17,8 @@ const REQUEST_FIELDS = `
   driver_id,
   passenger_name,
   passenger_phone,
+  passenger_count,
+calculated_minimum_price,
   pickup_latitude,
   pickup_longitude,
   destination_latitude,
@@ -379,6 +381,23 @@ export default function RequestsPanel({
 
         <div className="mt-5 grid grid-cols-2 gap-3">
           <div className="rounded-2xl bg-slate-950 p-4">
+            <p className="text-xs text-slate-500">Pasajeros</p>
+
+            <p className="mt-1 font-bold">{request.passenger_count ?? 1}</p>
+          </div>
+
+          <div className="rounded-2xl bg-slate-950 p-4">
+            <p className="text-xs text-slate-500">Precio mínimo</p>
+
+            <p className="mt-1 font-bold">
+              Bs{" "}
+              {formatPrice(
+                request.calculated_minimum_price ?? request.proposed_price,
+              )}
+            </p>
+          </div>
+
+          <div className="rounded-2xl bg-slate-950 p-4">
             <p className="text-xs text-slate-500">Distancia</p>
 
             <p className="mt-1 font-bold">
@@ -474,14 +493,10 @@ export default function RequestsPanel({
             <button
               type="button"
               onClick={() => respondToRequest(request.id, "rejected")}
-              disabled={busyRequestId !== null || activeRequest !== null}
+              disabled={busyRequestId !== null}
               className="rounded-2xl border border-red-500/50 px-4 py-4 font-bold text-red-300 transition hover:bg-red-500/10 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {busyRequestId === request.id
-                ? "Procesando..."
-                : activeRequest
-                  ? "Ya tienes una carrera"
-                  : "Rechazar"}
+              {busyRequestId === request.id ? "Procesando..." : "Rechazar"}
             </button>
 
             <button
@@ -490,7 +505,11 @@ export default function RequestsPanel({
               disabled={busyRequestId !== null || activeRequest !== null}
               className="rounded-2xl bg-emerald-400 px-4 py-4 font-bold text-slate-950 transition hover:bg-emerald-300 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {busyRequestId === request.id ? "Procesando..." : "Aceptar"}
+              {busyRequestId === request.id
+                ? "Procesando..."
+                : activeRequest
+                  ? "Ya tienes una carrera"
+                  : "Aceptar"}
             </button>
           </div>
         )}
