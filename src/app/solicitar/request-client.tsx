@@ -369,7 +369,8 @@ export default function RequestClient({
           if (
             typeof parsedRequest.requestId === "string" &&
             typeof parsedRequest.trackingToken === "string" &&
-            isRequestStatus(parsedRequest.status)
+            (parsedRequest.status === "pending" ||
+              parsedRequest.status === "accepted")
           ) {
             setActiveRequest({
               requestId: parsedRequest.requestId,
@@ -506,6 +507,69 @@ export default function RequestClient({
 
       setTrackingError(null);
 
+      const nextStatus = currentRequest.request_status;
+
+      /*
+       * Cuando la solicitud termina, se desbloquea
+       * automáticamente el formulario.
+       */
+      if (
+        nextStatus === "rejected" ||
+        nextStatus === "cancelled" ||
+        nextStatus === "completed" ||
+        nextStatus === "accepted"
+      ) {
+        window.localStorage.removeItem(REQUEST_STORAGE_KEY);
+
+        setActiveRequest(null);
+        if (nextStatus === "accepted") {
+          setErrorMessage(null);
+
+          setSuccessMessage(
+            "El conductor acepto la solicitud, espera a que el conductor llegue al punto de recogida que marco",
+          );
+        }
+        if (nextStatus === "rejected") {
+          setErrorMessage(
+            "El conductor rechazó la solicitud. Puedes modificar los datos y solicitar nuevamente.",
+          );
+
+          setSuccessMessage(null);
+        }
+
+        if (nextStatus === "cancelled") {
+          setErrorMessage(
+            "La solicitud fue cancelada. Puedes realizar otra solicitud.",
+          );
+
+          setSuccessMessage(null);
+        }
+
+        if (nextStatus === "completed") {
+          setErrorMessage(null);
+
+          setSuccessMessage("Viaje completado. Ya puedes solicitar otro taxi.");
+
+          /*
+           * Limpiar únicamente los datos del viaje.
+           * Conservamos nombre y teléfono.
+           */
+          setPickupPosition(null);
+          setDestinationPosition(null);
+          setRouteInformation(null);
+          setProposedPrice("");
+          setPassengerNote("");
+          setPassengerCount(1);
+          setSelectionMode("pickup");
+        }
+
+        return;
+      }
+
+      /*
+       * Pendiente o aceptada:
+       * continuar mostrando el seguimiento.
+       */
       setActiveRequest((previousRequest) => {
         if (
           !previousRequest ||
@@ -514,13 +578,13 @@ export default function RequestClient({
           return previousRequest;
         }
 
-        if (previousRequest.status === currentRequest.request_status) {
+        if (previousRequest.status === nextStatus) {
           return previousRequest;
         }
 
         return {
           ...previousRequest,
-          status: currentRequest.request_status,
+          status: nextStatus,
         };
       });
     };
@@ -727,23 +791,6 @@ export default function RequestClient({
     setSelectionMode("destination");
   }
 
-  function startNewRequest() {
-    setActiveRequest(null);
-    setTrackingError(null);
-    setErrorMessage(null);
-    setSuccessMessage(null);
-
-    setPickupPosition(null);
-    setDestinationPosition(null);
-    setRouteInformation(null);
-    setSelectionMode("pickup");
-
-    setPassengerName("");
-    setPassengerPhone("");
-    setProposedPrice("");
-    setPassengerNote("");
-    setPassengerCount(1);
-  }
   function changePassengerCount(nextCount: number) {
     const safeCount = Math.min(
       fareSettings.max_passengers,
@@ -929,18 +976,6 @@ export default function RequestClient({
             >
               {trackingError}
             </div>
-          )}
-
-          {(activeRequest.status === "rejected" ||
-            activeRequest.status === "cancelled" ||
-            activeRequest.status === "completed") && (
-            <button
-              type="button"
-              onClick={startNewRequest}
-              className="mt-5 w-full rounded-2xl bg-yellow-400 px-5 py-3 font-bold text-slate-950 transition hover:bg-yellow-300"
-            >
-              Realizar otra solicitud
-            </button>
           )}
         </section>
       )}
